@@ -25,9 +25,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # GitHub-hosted Ubuntu runners already include Android SDK.
-      # Do not run android-actions/setup-android here: that step failed
-      # while replacing sdkmanager in the previous workflow.
       - name: Locate preinstalled Android SDK
         shell: bash
         run: |
@@ -37,47 +34,47 @@ jobs:
               echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
               echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
             else
-              echo "Android SDK directory was not found on this runner."
+              echo "Android SDK directory was not found."
               exit 1
             fi
           else
             echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           fi
 
-      - name: Accept Android SDK licenses and install required packages
+      - name: Accept licenses and install Android SDK packages
         shell: bash
         run: |
           set -e
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager tidak ditemukan di $SDK_ROOT/cmdline-tools"
-            exit 1
-          fi
-          echo "Menggunakan: $SDKMANAGER"
-
+          test -n "$SDKMANAGER"
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
           LICENSE_EXIT=${PIPESTATUS[1]}
           set -o pipefail
-          if [ "$LICENSE_EXIT" -ne 0 ]; then
-            echo "Penerimaan lisensi Android SDK gagal."
-            exit "$LICENSE_EXIT"
-          fi
+          test "$LICENSE_EXIT" -eq 0
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-
-      - name: Verify Android project files
+      - name: Find Android project directory
         shell: bash
         run: |
           set -e
-          test -f settings.gradle.kts
-          test -f build.gradle.kts
-          test -f app/build.gradle.kts
-          test -f app/src/main/AndroidManifest.xml
+          SETTINGS_FILE="$(find . -type f -name settings.gradle.kts -not -path './.git/*' -print -quit)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle.kts tidak ditemukan."
+            echo "Pastikan source ZIP v2.3 sudah diekstrak ke repository."
+            echo "Isi repository:"
+            find . -maxdepth 4 -type f | sort | head -200
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          test -f "$PROJECT_DIR/build.gradle.kts"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
+          test -f "$PROJECT_DIR/app/src/main/AndroidManifest.xml"
+
+          echo "ANDROID_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Proyek Android ditemukan di: $PROJECT_DIR"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -85,9 +82,11 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build debug APK
+        working-directory: ${{ env.ANDROID_PROJECT_DIR }}
         run: gradle --no-daemon --stacktrace :app:assembleDebug
 
       - name: Verify APK exists
+        working-directory: ${{ env.ANDROID_PROJECT_DIR }}
         shell: bash
         run: |
           set -e
@@ -99,6 +98,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Scan-Nota-PrilyToys-v2.3-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.ANDROID_PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
