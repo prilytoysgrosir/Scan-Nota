@@ -48,36 +48,67 @@ jobs:
 
           if [ -z "$PROJECT_FILE" ]; then
             ZIP_FILE="$(find . -maxdepth 2 -type f -name 'Scan_Nota_PrilyToys_v2.2_Penyempurnaan.zip' -print -quit)"
-
             if [ -z "$ZIP_FILE" ]; then
               echo "ERROR: Source ZIP tidak ditemukan."
-              echo "Pastikan file Scan_Nota_PrilyToys_v2.2_Penyempurnaan.zip ada di repository."
               find . -maxdepth 3 -type f -not -path './.git/*' | sort
               exit 1
             fi
-
             mkdir -p extracted-source
             unzip -q "$ZIP_FILE" -d extracted-source
-
             PROJECT_FILE="$(find extracted-source -type f -name settings.gradle.kts -print -quit)"
           fi
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: settings.gradle.kts tidak ditemukan setelah ZIP diekstrak."
-            find . -maxdepth 5 -type f -not -path './.git/*' | sort | head -250
+            echo "ERROR: settings.gradle.kts tidak ditemukan setelah ekstraksi."
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$PROJECT_FILE")"
-
           if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "ERROR: app/build.gradle.kts tidak ditemukan di $PROJECT_DIR/app/"
-            find "$PROJECT_DIR" -maxdepth 4 -type f | sort | head -200
+            echo "ERROR: app/build.gradle.kts tidak ditemukan."
             exit 1
           fi
 
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
           echo "Project Android ditemukan di: $PROJECT_DIR"
+
+      - name: Align Java and Kotlin JVM targets to 17
+        working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("app/build.gradle.kts")
+          text = path.read_text(encoding="utf-8")
+
+          if "compileOptions" not in text:
+              block = '''
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              '''
+              marker = "    buildFeatures"
+              if marker not in text:
+                  raise SystemExit("Tidak menemukan blok android/buildFeatures untuk menyisipkan compileOptions.")
+              text = text.replace(marker, block + "\n" + marker, 1)
+
+          if "kotlinOptions" not in text:
+              block = '''
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+              '''
+              marker = "    buildFeatures"
+              if marker not in text:
+                  raise SystemExit("Tidak menemukan blok android/buildFeatures untuk menyisipkan kotlinOptions.")
+              text = text.replace(marker, block + "\n" + marker, 1)
+
+          path.write_text(text, encoding="utf-8")
+          print("Target Java dan Kotlin disamakan ke JVM 17.")
+          print(path.read_text(encoding="utf-8"))
+          PY
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
