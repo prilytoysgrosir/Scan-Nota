@@ -25,24 +25,55 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses
+      # GitHub-hosted Ubuntu runners already include Android SDK.
+      # Do not run android-actions/setup-android here: that step failed
+      # while replacing sdkmanager in the previous workflow.
+      - name: Locate preinstalled Android SDK
         shell: bash
         run: |
+          set -e
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            if [ -d "/usr/local/lib/android/sdk" ]; then
+              echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+              echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+            else
+              echo "Android SDK directory was not found on this runner."
+              exit 1
+            fi
+          else
+            echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          fi
+
+      - name: Accept Android SDK licenses and install required packages
+        shell: bash
+        run: |
+          set -e
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager tidak ditemukan di $SDK_ROOT/cmdline-tools"
+            exit 1
+          fi
+          echo "Menggunakan: $SDKMANAGER"
+
           set +o pipefail
-          yes | sdkmanager --licenses
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+          LICENSE_EXIT=${PIPESTATUS[1]}
           set -o pipefail
+          if [ "$LICENSE_EXIT" -ne 0 ]; then
+            echo "Penerimaan lisensi Android SDK gagal."
+            exit "$LICENSE_EXIT"
+          fi
 
-      - name: Install Android SDK packages
-        shell: bash
-        run: |
-          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Verify Android project files
         shell: bash
         run: |
+          set -e
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -f app/build.gradle.kts
@@ -59,9 +90,10 @@ jobs:
       - name: Verify APK exists
         shell: bash
         run: |
+          set -e
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
-          echo "APK ditemukan: $APK"
+          echo "APK berhasil dibuat: $APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
