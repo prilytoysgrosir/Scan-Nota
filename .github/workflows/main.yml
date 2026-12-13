@@ -1,21 +1,21 @@
-name: Build Scan Nota PrilyToys APK
+name: Build Scan Nota PrilyToys v2.3.3 APK
 
 on:
-  workflow_dispatch:
   push:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build Android Debug APK
+    name: Build and verify Android APK
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout source
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -24,85 +24,64 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Supports either an already-extracted project or the v2.3.2 ZIP
-      # uploaded to the repository root.
-      - name: Extract source ZIP when needed
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! find . -type f -name settings.gradle.kts -not -path './.git/*' -print -quit | grep -q .; then
-            ZIP_FILE="$(find . -maxdepth 2 -type f -iname 'Scan_Nota_PrilyToys_v2.3.2_Perbaikan_Kotlin.zip' -print -quit)"
-            if [ -z "$ZIP_FILE" ]; then
-              ZIP_FILE="$(find . -maxdepth 2 -type f -iname '*.zip' -print -quit)"
-            fi
-            if [ -z "$ZIP_FILE" ]; then
-              echo 'ERROR: settings.gradle.kts tidak ditemukan dan source ZIP tidak ada.'
-              echo 'Upload isi source yang sudah diekstrak atau ZIP v2.3.2 ke repository.'
-              exit 1
-            fi
-            mkdir -p extracted-source
-            unzip -q "$ZIP_FILE" -d extracted-source
-          fi
+      # Jangan memasang paket SDK lama bernama "tools".
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |-
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
       - name: Locate Android project
         id: project
         shell: bash
         run: |
           set -euo pipefail
-          SETTINGS_FILE="$(find . -type f -name settings.gradle.kts -not -path './.git/*' -not -path '*/.gradle/*' -print -quit)"
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo 'ERROR: settings.gradle.kts tidak ditemukan.'
-            find . -maxdepth 4 -type f | sort | head -200
+          PROJECT_DIR=""
+          while IFS= read -r file; do
+            candidate="$(dirname "$file")"
+            if [[ -f "$candidate/app/build.gradle.kts" || -f "$candidate/app/build.gradle" ]]; then
+              PROJECT_DIR="$candidate"
+              break
+            fi
+          done < <(find . -type f \( -name settings.gradle.kts -o -name settings.gradle \) -not -path '*/.gradle/*' | sort)
+          if [[ -z "$PROJECT_DIR" ]]; then
+            echo "Tidak menemukan settings.gradle(.kts) beserta app/build.gradle(.kts). Pastikan source proyek diunggah ke repository." >&2
             exit 1
           fi
-          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Android project: $PROJECT_DIR"
-          test -f "$PROJECT_DIR/app/build.gradle.kts"
-          test -f "$PROJECT_DIR/build.gradle.kts"
+          echo "Project ditemukan: $PROJECT_DIR"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          # Jangan minta paket lama bernama "tools"; paket tersebut sudah tidak tersedia.
-          packages: platform-tools
-
-      - name: Install Android SDK packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo 'ERROR: sdkmanager tidak ditemukan.'
-            exit 1
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
-            'platform-tools' \
-            'platforms;android-35' \
-            'build-tools;35.0.0'
-
-      - name: Set up Gradle
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Build debug APK
-        shell: bash
-        run: gradle --no-daemon -p "${{ steps.project.outputs.dir }}" :app:assembleDebug
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Verify APK exists
+      - name: Verify APK, package and signature
+        working-directory: ${{ steps.project.outputs.dir }}
         shell: bash
         run: |
           set -euo pipefail
-          APK="${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
-          echo "APK berhasil dibuat: $APK"
+          echo "=== APK size ==="
+          du -h "$APK"
+          echo "=== Package information ==="
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 5
+          echo "=== APK signature verification ==="
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+          echo "=== APK SHA-256 ==="
+          sha256sum "$APK"
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Scan-Nota-PrilyToys-v2.3.2-debug-apk
+          name: Scan-Nota-PrilyToys-v2.3.3-debug-apk
           path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
