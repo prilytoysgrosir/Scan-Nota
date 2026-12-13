@@ -2,9 +2,13 @@ name: Build Scan Nota PrilyToys APK
 
 on:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
   pull_request:
-    branches: [main, master]
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -25,7 +29,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Configure Android SDK
+      - name: Configure Android SDK licenses
         shell: bash
         run: |
           echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
@@ -33,54 +37,69 @@ jobs:
 
           SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager tidak ditemukan"
+            echo "ERROR: sdkmanager tidak ditemukan di Android SDK runner."
             exit 1
           fi
 
+          echo "Menggunakan: $SDKMANAGER"
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" --licenses
           LICENSE_STATUS=${PIPESTATUS[1]}
           set -o pipefail
+
           if [ "$LICENSE_STATUS" -ne 0 ]; then
-            echo "ERROR: gagal menerima lisensi Android SDK"
+            echo "ERROR: sdkmanager gagal memproses lisensi (exit code $LICENSE_STATUS)."
             exit "$LICENSE_STATUS"
           fi
 
-          "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" --install \\
-            "platform-tools" \\
-            "platforms;android-35" \\
-            "build-tools;35.0.0"
+      - name: Install required Android SDK packages
+        shell: bash
+        run: |
+          SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager tidak ditemukan."
+            exit 1
+          fi
 
-      - name: Extract source ZIP if needed
+          # Semua paket ditulis dalam satu baris agar karakter backslash
+          # tidak salah dibaca sebagai nama paket oleh sdkmanager.
+          "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Extract Scan Nota source ZIP
         id: source
         shell: bash
         run: |
-          set -e
-          mkdir -p extracted-source
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/scan-nota-source"
 
-          ZIP_FILE="$(find . -maxdepth 2 -type f -iname 'ScanNotaPrilyToys_Source_GitHub.zip' -print -quit)"
-          if [ -n "$ZIP_FILE" ]; then
-            echo "Source ZIP ditemukan: $ZIP_FILE"
-            unzip -o "$ZIP_FILE" -d extracted-source
-            SEARCH_ROOT="extracted-source"
-          else
-            echo "ZIP source tidak ditemukan. Mencari source yang sudah diekstrak."
-            SEARCH_ROOT="."
+          ZIP_FILE="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*Source*GitHub*.zip' -print -quit)"
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: ZIP source Scan Nota tidak ditemukan di repository."
+            echo "Unggah ZIP source ke root repository."
+            find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -print
+            exit 1
           fi
 
-          SETTINGS_FILE="$(find "$SEARCH_ROOT" -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit)"
+          echo "Source ZIP ditemukan: $ZIP_FILE"
+          unzip -oq "$ZIP_FILE" -d "$RUNNER_TEMP/scan-nota-source"
+
+          SETTINGS_FILE="$(find "$RUNNER_TEMP/scan-nota-source" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -not -path '*/.gradle/*' -not -path '*/build/*' -print -quit)"
 
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: settings.gradle atau settings.gradle.kts tidak ditemukan."
-            echo "Pastikan ZIP source berisi proyek Android yang benar."
-            find "$SEARCH_ROOT" -maxdepth 5 -type f | sort | head -n 200
+            echo "ERROR: settings.gradle atau settings.gradle.kts tidak ditemukan setelah ZIP diekstrak."
+            find "$RUNNER_TEMP/scan-nota-source" -maxdepth 5 -type f -print
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
-          echo "Proyek Android ditemukan di: $PROJECT_DIR"
+          echo "Folder proyek Android: $PROJECT_DIR"
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ] && [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+            echo "ERROR: file build Gradle modul app tidak ditemukan."
+            exit 1
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -89,7 +108,7 @@ jobs:
 
       - name: Build debug APK
         working-directory: ${{ steps.source.outputs.dir }}
-        run: gradle :app:assembleDebug
+        run: gradle --no-daemon :app:assembleDebug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
