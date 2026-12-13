@@ -1,98 +1,156 @@
-name: Build Scan Nota PrilyToys v2.3.3 APK
+
+name: Build Scan Nota PrilyToys v2.3.3
 
 on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
   workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build and verify Android APK
+    name: Build APK Android
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout source
+      # 1. Mengambil source dari GitHub
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      # 2. Menyiapkan Java 17
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # Penting: jangan isi input "packages" di setup-android.
-      # Input multiline dapat diteruskan sebagai satu nama paket oleh sdkmanager.
-      - name: Set up Android SDK
+      # 3. Menyiapkan Android SDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Accept licenses and install Android SDK packages
+      # 4. Memasang paket Android SDK
+      # Tidak menggunakan paket lama bernama "tools"
+      - name: Install Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          if [[ -z "$SDKMANAGER" ]]; then
-            echo "sdkmanager tidak ditemukan." >&2
+
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager tidak ditemukan"
             exit 1
           fi
-          echo "Menggunakan: $SDKMANAGER"
-          # Abaikan SIGPIPE dari yes setelah sdkmanager selesai membaca lisensi.
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-          echo "Android SDK berhasil disiapkan."
 
-      - name: Locate Android project
+          echo "Menggunakan sdkmanager: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            --licenses || true
+
+          "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            --install "platform-tools"
+
+          "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            --install "platforms;android-35"
+
+          "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            --install "build-tools;35.0.0"
+
+      # 5. Mencari folder proyek Android secara otomatis
+      - name: Find Android project
         id: project
         shell: bash
         run: |
           set -euo pipefail
-          PROJECT_DIR=""
-          while IFS= read -r file; do
-            candidate="$(dirname "$file")"
-            if [[ -f "$candidate/app/build.gradle.kts" || -f "$candidate/app/build.gradle" ]]; then
-              PROJECT_DIR="$candidate"
+
+          PROJECT=""
+
+          while IFS= read -r FILE; do
+            DIR="$(dirname "$FILE")"
+
+            if [ -f "$DIR/app/build.gradle.kts" ] || \
+               [ -f "$DIR/app/build.gradle" ]; then
+              PROJECT="$DIR"
               break
             fi
-          done < <(find . -type f \( -name settings.gradle.kts -o -name settings.gradle \) -not -path '*/.gradle/*' | sort)
-          if [[ -z "$PROJECT_DIR" ]]; then
-            echo "Tidak menemukan proyek Android (settings.gradle dan app/build.gradle)." >&2
+          done < <(
+            find . -type f \
+              \( -name "settings.gradle.kts" \
+              -o -name "settings.gradle" \) \
+              -not -path "*/.gradle/*" | sort
+          )
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: Folder proyek Android tidak ditemukan."
+            echo "Pastikan source v2.3.3 sudah diekstrak ke repository."
             exit 1
           fi
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Project ditemukan: $PROJECT_DIR"
 
-      - name: Set up Gradle 8.9
+          echo "dir=$PROJECT" >> "$GITHUB_OUTPUT"
+          echo "Proyek ditemukan: $PROJECT"
+
+      # 6. Menyiapkan Gradle
+      - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build debug APK
+      # 7. Memeriksa konfigurasi proyek
+      - name: Show build configuration
         working-directory: ${{ steps.project.outputs.dir }}
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+        run: |
+          echo "=== Gradle configuration ==="
+          cat gradle.properties
+          echo "=== Android application configuration ==="
+          cat app/build.gradle.kts
 
-      - name: Verify APK, package and signature
+      # 8. Membangun APK
+      - name: Build Debug APK
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: |
+          gradle --no-daemon --stacktrace :app:assembleDebug
+
+      # 9. Memeriksa APK dan tanda tangan digital
+      - name: Verify APK
         working-directory: ${{ steps.project.outputs.dir }}
         shell: bash
         run: |
           set -euo pipefail
+
           APK="app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$APK"
-          echo "=== APK size ==="
+
+          if [ ! -s "$APK" ]; then
+            echo "ERROR: APK tidak ditemukan."
+            exit 1
+          fi
+
+          echo "=== Ukuran APK ==="
           du -h "$APK"
-          echo "=== Package information ==="
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 5
-          echo "=== APK signature verification ==="
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
-          echo "=== APK SHA-256 ==="
+
+          echo "=== Informasi aplikasi ==="
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" \
+            dump badging "$APK" | head -n 10
+
+          echo "=== Pemeriksaan tanda tangan ==="
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            verify --verbose --print-certs "$APK"
+
+          echo "=== SHA256 ==="
           sha256sum "$APK"
 
-      - name: Upload APK artifact
+      # 10. Mengunggah APK sebagai Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Scan-Nota-PrilyToys-v2.3.3-debug-apk
