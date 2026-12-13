@@ -3,7 +3,8 @@ name: Build Scan Nota PrilyToys v2.4
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -12,6 +13,7 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,16 +24,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK packages
+      - name: Accept Android SDK licenses and install packages
         shell: bash
         run: |
           set -euo pipefail
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -n "$SDKMANAGER"
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
-            "platform-tools" \
-            "platforms;android-35" \
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \\
+            "platform-tools" \\
+            "platforms;android-35" \\
             "build-tools;35.0.0"
 
       - name: Verify project structure
@@ -39,9 +41,13 @@ jobs:
         run: |
           set -euo pipefail
           test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f gradle.properties
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
-          echo "Project root: $GITHUB_WORKSPACE"
+          test -f app/src/main/java/id/prilytoys/scannota/MainActivity.kt
+          test -f app/src/main/java/id/prilytoys/scannota/ReceiptParser.kt
+          echo "Project v2.4 ditemukan di root repository."
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
