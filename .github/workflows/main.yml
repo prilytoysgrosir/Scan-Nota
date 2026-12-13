@@ -24,14 +24,28 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Jangan memasang paket SDK lama bernama "tools".
+      # Penting: jangan isi input "packages" di setup-android.
+      # Input multiline dapat diteruskan sebagai satu nama paket oleh sdkmanager.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: |-
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
+
+      - name: Accept licenses and install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          if [[ -z "$SDKMANAGER" ]]; then
+            echo "sdkmanager tidak ditemukan." >&2
+            exit 1
+          fi
+          echo "Menggunakan: $SDKMANAGER"
+          # Abaikan SIGPIPE dari yes setelah sdkmanager selesai membaca lisensi.
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+          echo "Android SDK berhasil disiapkan."
 
       - name: Locate Android project
         id: project
@@ -47,7 +61,7 @@ jobs:
             fi
           done < <(find . -type f \( -name settings.gradle.kts -o -name settings.gradle \) -not -path '*/.gradle/*' | sort)
           if [[ -z "$PROJECT_DIR" ]]; then
-            echo "Tidak menemukan settings.gradle(.kts) beserta app/build.gradle(.kts). Pastikan source proyek diunggah ke repository." >&2
+            echo "Tidak menemukan proyek Android (settings.gradle dan app/build.gradle)." >&2
             exit 1
           fi
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
