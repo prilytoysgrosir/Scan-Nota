@@ -33,22 +33,17 @@ jobs:
 
           SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager tidak ditemukan di ${ANDROID_HOME}/cmdline-tools"
+            echo "ERROR: sdkmanager tidak ditemukan"
             exit 1
           fi
 
-          echo "Using SDK manager: $SDKMANAGER"
-
-          # Hindari pipeline gagal hanya karena perintah 'yes' menerima SIGPIPE
-          # setelah sdkmanager selesai membaca seluruh lisensi.
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" --licenses
-          SDK_LICENSE_STATUS=${PIPESTATUS[1]}
+          LICENSE_STATUS=${PIPESTATUS[1]}
           set -o pipefail
-
-          if [ "$SDK_LICENSE_STATUS" -ne 0 ]; then
-            echo "ERROR: sdkmanager gagal memproses lisensi (exit $SDK_LICENSE_STATUS)"
-            exit "$SDK_LICENSE_STATUS"
+          if [ "$LICENSE_STATUS" -ne 0 ]; then
+            echo "ERROR: gagal menerima lisensi Android SDK"
+            exit "$LICENSE_STATUS"
           fi
 
           "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" --install \
@@ -56,18 +51,41 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
+      - name: Locate Android project root
+        id: locate
+        shell: bash
+        run: |
+          SETTINGS_FILE="$(find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -not -path '*/.gradle/*' -not -path '*/build/*' | head -n 1)"
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle atau settings.gradle.kts tidak ditemukan."
+            echo "Pastikan source Android sudah diunggah ke repository."
+            echo "Isi folder repository:"
+            find . -maxdepth 4 -type f | sort | head -n 200
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          PROJECT_DIR="${PROJECT_DIR#./}"
+          if [ "$PROJECT_DIR" = "." ]; then PROJECT_DIR="."; fi
+
+          echo "Gradle project ditemukan di: $PROJECT_DIR"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Build debug APK
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: gradle :app:assembleDebug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Scan-Nota-PrilyToys-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.locate.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
