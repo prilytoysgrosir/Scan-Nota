@@ -20,19 +20,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK packages
-        shell: bash
+      - name: Install Android SDK
         run: |
           set -euo pipefail
-
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager | sort -V | tail -n 1)"
-
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
           test -n "$SDKMANAGER"
 
           yes | "$SDKMANAGER" \
@@ -43,66 +40,71 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Extract Android source archive
+      - name: Find and extract source ZIP
         shell: bash
         run: |
           set -euo pipefail
 
           mkdir -p _source
 
-          ZIPFILE="$(find . -maxdepth 3 -type f \
-            -name 'Scan_Nota_PrilyToys_v2.3.4_Perbaikan_OCR_Source_Android.zip' \
-            -print -quit)"
+          echo "Isi repository:"
+          find . -maxdepth 4 -type f -print
 
-          if [ -z "$ZIPFILE" ]; then
-            ZIPFILE="$(find . -maxdepth 3 -type f \
-              -name 'Scan_Nota_PrilyToys_v2.3.3_Perbaikan_Instalasi_Source.zip' \
-              -print -quit)"
+          ZIP_COUNT=0
+
+          while IFS= read -r -d '' ZIPFILE; do
+            echo "Ekstrak: $ZIPFILE"
+            unzip -oq "$ZIPFILE" -d _source
+            ZIP_COUNT=$((ZIP_COUNT + 1))
+          done < <(find . -path './_source' -prune \
+            -o -type f -iname '*.zip' -print0)
+
+          if [ "$ZIP_COUNT" -eq 0 ]; then
+            echo "ERROR: Tidak ditemukan file ZIP source."
+            exit 1
           fi
 
-          test -n "$ZIPFILE"
+          PROJECT=$(find _source -type f \
+            -name settings.gradle.kts \
+            -printf '%h\n' | head -n 1)
 
-          unzip -oq "$ZIPFILE" -d _source
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: settings.gradle.kts tidak ditemukan."
+            find _source -maxdepth 6 -type f -print
+            exit 1
+          fi
 
-          PROJECT="$(find _source -type f \
-            -name settings.gradle.kts -printf '%h\n' | head -n 1)"
-
-          test -n "$PROJECT"
-          test -f "$PROJECT/app/build.gradle.kts"
+          if [ ! -f "$PROJECT/app/build.gradle.kts" ]; then
+            echo "ERROR: File app/build.gradle.kts tidak ditemukan."
+            exit 1
+          fi
 
           echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
-
-          echo "Android project: $PROJECT"
+          echo "Proyek ditemukan: $PROJECT"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
+      - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           gradle --no-daemon --stacktrace :app:assembleDebug
 
       - name: Verify APK
         working-directory: ${{ env.PROJECT_DIR }}
-        shell: bash
         run: |
           set -euo pipefail
-
           APK="app/build/outputs/apk/debug/app-debug.apk"
-
           test -s "$APK"
 
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" \
-            dump badging "$APK" | head -n 12
-
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
-            verify --verbose --print-certs "$APK"
+            verify --verbose "$APK"
 
           sha256sum "$APK"
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Scan-Nota-PrilyToys-v2.3.4-debug-apk
