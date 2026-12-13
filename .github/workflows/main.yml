@@ -63,6 +63,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # Jangan minta paket lama bernama "tools"; paket tersebut sudah tidak tersedia.
+          packages: platform-tools
 
       - name: Install Android SDK packages
         shell: bash
