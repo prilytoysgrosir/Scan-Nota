@@ -1,3 +1,4 @@
+
 name: Build Scan Nota PrilyToys v2.4
 
 on:
@@ -19,54 +20,71 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Locate Android project
-        shell: bash
-        run: |
-          set -euo pipefail
-          PROJECT="$(find . -type f -name settings.gradle.kts -not -path './.git/*' -printf '%h\n' | head -n 1)"
-          if [ -z "$PROJECT" ]; then
-            echo "::error::settings.gradle.kts tidak ditemukan. Pastikan isi source sudah diunggah ke repository."
-            find . -maxdepth 5 -type f -print
-            exit 1
-          fi
-          test -f "$PROJECT/build.gradle.kts"
-          test -f "$PROJECT/gradle.properties"
-          test -f "$PROJECT/app/build.gradle.kts"
-          test -f "$PROJECT/app/src/main/AndroidManifest.xml"
-          test -f "$PROJECT/app/src/main/java/id/prilytoys/scannota/MainActivity.kt"
-          test -f "$PROJECT/app/src/main/java/id/prilytoys/scannota/ReceiptParser.kt"
-          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
-          echo "Proyek Android ditemukan: $PROJECT"
 
       - name: Accept Android SDK licenses
         shell: bash
         run: |
           set -euo pipefail
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::Android sdkmanager tidak ditemukan."
-            exit 1
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK
         shell: bash
         run: |
           set -euo pipefail
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Extract v2.4 source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p _source
+
+          ZIPFILE=$(find . -maxdepth 2 -type f \
+            -name 'Scan_Nota_PrilyToys_v2.4_Source_dan_Workflow_FINAL.zip' \
+            -print -quit)
+
+          if [ -z "$ZIPFILE" ]; then
+            echo "Source ZIP v2.4 tidak ditemukan."
+            find . -maxdepth 3 -type f -print
+            exit 1
+          fi
+
+          echo "Mengekstrak: $ZIPFILE"
+          unzip -oq "$ZIPFILE" -d _source
+
+          PROJECT=$(find _source -type f \
+            -name settings.gradle.kts \
+            -printf '%h\n' | head -n 1)
+
+          if [ -z "$PROJECT" ]; then
+            echo "settings.gradle.kts tidak ditemukan dalam ZIP."
+            find _source -maxdepth 7 -type f -print
+            exit 1
+          fi
+
+          test -f "$PROJECT/build.gradle.kts"
+          test -f "$PROJECT/app/build.gradle.kts"
+          test -f "$PROJECT/app/src/main/AndroidManifest.xml"
+          test -f "$PROJECT/app/src/main/java/id/prilytoys/scannota/MainActivity.kt"
+          test -f "$PROJECT/app/src/main/java/id/prilytoys/scannota/ReceiptParser.kt"
+
+          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
+          echo "Source Android berhasil ditemukan: $PROJECT"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
+      - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           gradle --no-daemon --stacktrace :app:assembleDebug
@@ -81,10 +99,10 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
           sha256sum "$APK"
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Scan-Nota-PrilyToys-v2.4-debug-apk
+          name: Scan-Nota-PrilyToys-v2.4-APK
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
