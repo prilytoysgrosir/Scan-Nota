@@ -38,28 +38,46 @@ jobs:
           set -e
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Locate Android project
+      - name: Extract source ZIP and locate project
         id: project
         shell: bash
         run: |
           set -e
-          PROJECT_FILE="$(find . -type f -name settings.gradle.kts -not -path '*/.gradle/*' -print -quit)"
+
+          PROJECT_FILE="$(find . -type f -name settings.gradle.kts -not -path './.git/*' -print -quit)"
+
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: settings.gradle.kts tidak ditemukan."
-            echo "Pastikan source proyek Android sudah diekstrak dan diunggah ke repository."
-            find . -maxdepth 4 -type f | sort | head -200
+            ZIP_FILE="$(find . -maxdepth 2 -type f -name 'Scan_Nota_PrilyToys_v2.2_Penyempurnaan.zip' -print -quit)"
+
+            if [ -z "$ZIP_FILE" ]; then
+              echo "ERROR: Source ZIP tidak ditemukan."
+              echo "Pastikan file Scan_Nota_PrilyToys_v2.2_Penyempurnaan.zip ada di repository."
+              find . -maxdepth 3 -type f -not -path './.git/*' | sort
+              exit 1
+            fi
+
+            mkdir -p extracted-source
+            unzip -q "$ZIP_FILE" -d extracted-source
+
+            PROJECT_FILE="$(find extracted-source -type f -name settings.gradle.kts -print -quit)"
+          fi
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: settings.gradle.kts tidak ditemukan setelah ZIP diekstrak."
+            find . -maxdepth 5 -type f -not -path './.git/*' | sort | head -250
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+
           if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
             echo "ERROR: app/build.gradle.kts tidak ditemukan di $PROJECT_DIR/app/"
-            find "$PROJECT_DIR" -maxdepth 3 -type f | sort | head -200
+            find "$PROJECT_DIR" -maxdepth 4 -type f | sort | head -200
             exit 1
           fi
 
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Project ditemukan di: $PROJECT_DIR"
+          echo "Project Android ditemukan di: $PROJECT_DIR"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
