@@ -25,21 +25,32 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # GitHub-hosted Ubuntu runners already include Android SDK.
-      # Avoid setup-android here because its SDK-manager bootstrap
-      # failed in the previous run.
       - name: Configure Android SDK
         shell: bash
         run: |
           echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${ANDROID_HOME}" >> "$GITHUB_ENV"
+
           SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager was not found under ${ANDROID_HOME}/cmdline-tools"
+            echo "ERROR: sdkmanager tidak ditemukan di ${ANDROID_HOME}/cmdline-tools"
             exit 1
           fi
+
           echo "Using SDK manager: $SDKMANAGER"
+
+          # Hindari pipeline gagal hanya karena perintah 'yes' menerima SIGPIPE
+          # setelah sdkmanager selesai membaca seluruh lisensi.
+          set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" --licenses
+          SDK_LICENSE_STATUS=${PIPESTATUS[1]}
+          set -o pipefail
+
+          if [ "$SDK_LICENSE_STATUS" -ne 0 ]; then
+            echo "ERROR: sdkmanager gagal memproses lisensi (exit $SDK_LICENSE_STATUS)"
+            exit "$SDK_LICENSE_STATUS"
+          fi
+
           "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" --install \
             "platform-tools" \
             "platforms;android-35" \
